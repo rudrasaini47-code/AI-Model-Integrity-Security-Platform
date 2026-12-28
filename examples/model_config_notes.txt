@@ -1,0 +1,3 @@
+For model-check, create a NumPy array named probes.npy with shape [N,C,H,W].
+Use the same resize, RGB/BGR order, scaling and normalization expected by both
+TorchScript models. Do not compare models with different preprocessing.
