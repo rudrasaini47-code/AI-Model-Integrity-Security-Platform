@@ -7,6 +7,7 @@ from pathlib import Path
 from collections import Counter, defaultdict
 import hashlib
 import json
+import math
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 from .utils import write_json
@@ -79,6 +80,7 @@ def _check_coco(annotation_path):
     image_ids = {img["id"] for img in data.get("images", [])}
     category_ids = {cat["id"] for cat in data.get("categories", [])}
     missing_images, unknown_categories, invalid_boxes = [], [], []
+    sizes = {i["id"]: (i.get("width"), i.get("height")) for i in data.get("images", [])}
     for ann in data.get("annotations", []):
         if ann.get("image_id") not in image_ids:
             missing_images.append(ann.get("id"))
@@ -87,6 +89,11 @@ def _check_coco(annotation_path):
         bbox = ann.get("bbox")
         if not isinstance(bbox, list) or len(bbox) != 4 or bbox[2] <= 0 or bbox[3] <= 0:
             invalid_boxes.append(ann.get("id"))
+        else:
+            x, y, w, h = bbox
+            W, H = sizes.get(ann.get("image_id"), (None, None))
+            if W and H and (x < 0 or y < 0 or x + w > W + 1 or y + h > H + 1):
+                invalid_boxes.append(ann.get("id"))
     return {
         "format": "COCO",
         "image_count": len(image_ids),
@@ -113,10 +120,15 @@ def _check_yolo(labels_dir, classes_file=None):
             try:
                 if len(parts) != 5:
                     raise ValueError("Expected 5 fields: class x_center y_center width height")
-                cls = int(float(parts[0]))
-                vals = [float(x) for x in parts[1:]]
-                if cls < 0 or any(v < 0 or v > 1 for v in vals) or vals[2] <= 0 or vals[3] <= 0:
+                cls = int(parts[0])  # rejects values such as 1.7
+                vals = [float(v) for v in parts[1:]]
+                if not all(math.isfinite(v) for v in vals):
+                    raise ValueError("Box contains nan or inf")
+                x, y, w, h = vals
+                if cls < 0 or any(v < 0 or v > 1 for v in vals) or w <= 0 or h <= 0:
                     raise ValueError("Class or normalized box values out of range")
+                if min(x - w / 2, y - h / 2) < -1e-6 or max(x + w / 2, y + h / 2) > 1 + 1e-6:
+                    raise ValueError("Box extends outside image")
                 if class_names is not None and cls >= len(class_names):
                     raise ValueError("Class index exceeds classes file")
                 class_counts[cls] += 1
@@ -130,7 +142,7 @@ def _check_yolo(labels_dir, classes_file=None):
         "invalid_labels": invalid[:100],
         "classes_file": str(classes_file) if classes_file else None
     }
-
+    
 def assess_dataset(image_dir, output_path, coco_json=None, yolo_labels=None,
                    yolo_classes=None, phash_threshold=4):
     rows, corrupt = _scan_images(image_dir)
