@@ -28,8 +28,8 @@ def _folder(folder):
     return good, np.asarray(feats, dtype=np.float64), bad
 
 def assess_shift(reference_dir, incoming_dir, output_path, alpha=0.01):
-    rp, ref = _folder(reference_dir)
-    ip, inc = _folder(incoming_dir)
+    rp, ref, rbad = _folder(reference_dir)
+    ip, inc, ibad = _folder(incoming_dir)
     names = ["brightness_mean", "brightness_std", "rgb_mean", "rgb_std",
              "vertical_edge_mean", "horizontal_edge_mean"]
     comparisons = []
