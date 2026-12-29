@@ -1,4 +1,4 @@
-# AI Model Integrity & Security Platform — v0.2
+# AI Model Integrity & Security Platform 
 
 This revised starter contains **only the three requested assessment modules**:
 
