@@ -16,9 +16,16 @@ def _features(path):
 
 def _folder(folder):
     paths = sorted(p for p in Path(folder).rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
-    if not paths:
-        raise ValueError(f"No supported images found in {folder}")
-    return paths, np.asarray([_features(p) for p in paths], dtype=np.float64)
+    good, feats, bad = [], [], []
+    for p in paths:
+        try:
+            feats.append(_features(p))
+            good.append(p)
+        except (OSError, SyntaxError, ValueError) as exc:
+            bad.append({"path": str(p), "reason": str(exc)})
+    if not good:
+        raise ValueError(f"No readable images found in {folder}")
+    return good, np.asarray(feats, dtype=np.float64), bad
 
 def assess_shift(reference_dir, incoming_dir, output_path, alpha=0.01):
     rp, ref = _folder(reference_dir)
