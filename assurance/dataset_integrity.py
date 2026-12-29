@@ -46,7 +46,7 @@ def _scan_images(root):
                 "mode": mode, "perceptual_hash": ph,
                 "class_name": p.parent.name if p.parent != Path(root) else None
             })
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (UnidentifiedImageError, OSError, ValueError,SyntaxError) as exc:
             corrupt.append({"path": rel, "reason": str(exc)})
     return rows, corrupt
 
