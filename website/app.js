@@ -1,0 +1,232 @@
+const $ = id => document.getElementById(id);
+const reports = {};
+const file = id => { const f = $(id).files[0]; if (!f) throw Error("Choose all required files first."); return f; };
+const hex = async buf => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(b => b.toString(16).padStart(2, "0")).join("");
+const isImage = n => /\.(png|jpe?g|bmp|webp|tiff?)$/i.test(n);
+const entries = async f => Object.values((await JSZip.loadAsync(f)).files).filter(e => !e.dir && !e.name.includes("__MACOSX"));
+function download(name, data) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)])); a.download = name; a.click();
+}
+async function pixels(blob, w, h) {
+  const im = await createImageBitmap(blob);
+  const c = new OffscreenCanvas(w || im.width, h || im.height), g = c.getContext("2d");
+  g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, c.width, c.height);
+  return { d: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
+}
+const gray = (d, i) => .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
+
+// ---------- training data ----------
+async function dhash(blob) {
+  const { d } = await pixels(blob, 9, 8), bits = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(gray(d, (y * 9 + x + 1) * 4) > gray(d, (y * 9 + x) * 4));
+  return bits;
+}
+function checkYolo(text, name) {
+  const bad = [];
+  text.split("\n").forEach((line, i) => {
+    const p = line.trim().split(/\s+/); if (!p[0]) return;
+    const [x, y, w, h] = p.slice(1).map(Number);
+    const ok = p.length === 5 && /^\d+$/.test(p[0]) && [x, y, w, h].every(v => v >= 0 && v <= 1) && w > 0 && h > 0 &&
+      x - w / 2 >= -1e-6 && y - h / 2 >= -1e-6 && x + w / 2 <= 1 + 1e-6 && y + h / 2 <= 1 + 1e-6;
+    if (!ok) bad.push(`${name} line ${i + 1}`);
+  });
+  return bad;
+}
+function checkCoco(c) {
+  const images = new Map((c.images || []).map(i => [i.id, i])), cats = new Set((c.categories || []).map(i => i.id));
+  return (c.annotations || []).filter(a => {
+    const im = images.get(a.image_id), [x, y, w, h] = a.bbox || [];
+    return !im || !cats.has(a.category_id) || !(w > 0 && h > 0 && x >= 0 && y >= 0) || x + w > im.width + 1 || y + h > im.height + 1;
+  }).map(a => `COCO annotation ${a.id}`);
+}
+async function dataset(say) {
+  const bad = [], labels = [], sha = new Map(), hashes = [], limit = +$("th").value;
+  let total = 0;
+  for (const e of await entries(file("dz"))) {
+    if (isImage(e.name)) {
+      if (++total % 100 === 0) say(`Read ${total} images...`);
+      try {
+        const blob = await e.async("blob"), bits = await dhash(blob), h = await hex(await blob.arrayBuffer());
+        sha.set(h, [...(sha.get(h) || []), e.name]); hashes.push([e.name, bits]);
+      } catch { bad.push(e.name); }
+    } else if (e.name.endsWith(".json")) {
+      try { labels.push(...checkCoco(JSON.parse(await e.async("string")))); } catch { labels.push(`${e.name}: not valid COCO JSON`); }
+    } else if (e.name.endsWith(".txt") && !/classes\.txt$/.test(e.name)) labels.push(...checkYolo(await e.async("string"), e.name));
+  }
+  if (!total) throw Error("No images found. Upload a zip that directly contains images.");
+  const similar = [], used = new Set();
+  hashes.forEach(([n, a], i) => {
+    if (used.has(n)) return;
+    const g = [n];
+    for (let j = i + 1; j < hashes.length; j++) {
+      const [m, b] = hashes[j];
+      if (!used.has(m) && a.reduce((s, v, k) => s + (v !== b[k]), 0) <= limit) { g.push(m); used.add(m); }
+    }
+    if (g.length > 1) similar.push(g);
+  });
+  const exact = [...sha.values()].filter(g => g.length > 1);
+  return { status: bad.length || exact.length || similar.length || labels.length ? "REVIEW" : "NO_BASIC_ANOMALY_FOUND",
+    total_images: total, unreadable: bad, exact_duplicate_groups: exact, similar_groups: similar, invalid_labels: labels };
+}
+
+// ---------- distribution shift ----------
+async function features(blob) {
+  const { d } = await pixels(blob, 128, 128), n = 128 * 128, g = new Float64Array(n), rgb = [];
+  for (let i = 0; i < n; i++) { g[i] = gray(d, i * 4) / 255; rgb.push(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255); }
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const std = a => { const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length); };
+  let v = 0, h = 0;
+  for (let i = 0; i < n; i++) { if (i < n - 128) v += Math.abs(g[i + 128] - g[i]); if (i % 128 < 127) h += Math.abs(g[i + 1] - g[i]); }
+  return [mean(g), std(g), mean(rgb), std(rgb), v / (128 * 127), h / (128 * 127)];
+}
+function ks(a, b) {
+  a = [...a].sort((x, y) => x - y); b = [...b].sort((x, y) => x - y);
+  let i = 0, j = 0, D = 0;
+  while (i < a.length && j < b.length) {
+    const t = Math.min(a[i], b[j]);
+    while (a[i] <= t) i++; while (b[j] <= t) j++;
+    D = Math.max(D, Math.abs(i / a.length - j / b.length));
+  }
+  const en = Math.sqrt(a.length * b.length / (a.length + b.length)), l = (en + .12 + .11 / en) * D;
+  let p = 0; for (let k = 1; k <= 100; k++) p += 2 * (-1) ** (k - 1) * Math.exp(-2 * k * k * l * l);
+  return { D, p: l < .2 ? 1 : Math.min(1, Math.max(0, p)) };
+}
+async function folder(id, say) {
+  const feats = [], bad = [];
+  for (const e of (await entries(file(id))).filter(e => isImage(e.name))) {
+    try { feats.push(await features(await e.async("blob"))); } catch { bad.push(e.name); }
+    if (feats.length % 100 === 0) say(`Read ${feats.length} images...`);
+  }
+  if (!feats.length) throw Error("No readable images found in the zip.");
+  return { feats, bad };
+}
+async function shift(say) {
+  const r = await folder("sr", say), n = await folder("si", say);
+  const names = ["brightness_mean", "brightness_std", "rgb_mean", "rgb_std", "vertical_edge_mean", "horizontal_edge_mean"];
+  const changed = names.filter((_, i) => ks(r.feats.map(f => f[i]), n.feats.map(f => f[i])).p < .01);
+  return { status: changed.length >= 2 ? "SHIFT_DETECTED" : "NO_MATERIAL_SHIFT_DETECTED", changed_features: changed,
+    reference_images: r.feats.length, incoming_images: n.feats.length, unreadable: [...r.bad, ...n.bad] };
+}
+
+// ---------- models ----------
+async function session(buf) {
+  ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+  ort.env.wasm.numThreads = 1;
+  return ort.InferenceSession.create(new Uint8Array(buf));
+}
+const infer = async (s, data, dims) => (await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", data, dims) }))[s.outputNames[0]].data;
+const top = a => a.reduce((best, v, i) => v > a[best] ? i : best, 0);
+function parseNpy(buf) {
+  const v = new DataView(buf), long = v.getUint8(6) > 1, len = long ? v.getUint32(8, true) : v.getUint16(8, true), start = (long ? 12 : 10) + len;
+  const head = new TextDecoder().decode(buf.slice(long ? 12 : 10, start));
+  const shape = (head.match(/'shape':\s*\(([^)]*)\)/)?.[1] || "").split(",").filter(s => s.trim()).map(Number);
+  if (!head.includes("'<f4'") || head.includes("True") || shape.length !== 4) throw Error("Probes must be a float32 N×C×H×W .npy file.");
+  return { data: new Float32Array(buf.slice(start)), shape };
+}
+async function model(say) {
+  const a = await file("mr").arrayBuffer(), b = await file("mc").arrayBuffer();
+  const { data, shape: [N, ...dims] } = parseNpy(await file("mp").arrayBuffer());
+  const same = await hex(a) === await hex(b), ref = await session(a), cand = await session(b), size = dims[0] * dims[1] * dims[2];
+  let sum = 0, count = 0, agree = 0;
+  for (let i = 0; i < N; i++) {
+    const x = data.slice(i * size, (i + 1) * size);
+    const p = await infer(ref, x, [1, ...dims]), q = await infer(cand, x, [1, ...dims]);
+    if (p.length !== q.length) return { status: "REVIEW", reason: "Output shapes differ." };
+    for (let k = 0; k < p.length; k++) sum += Math.abs(p[k] - q[k]);
+    count += p.length; agree += top(p) === top(q);
+    say(`Compared ${i + 1} of ${N} probes...`); await new Promise(r => setTimeout(r));
+  }
+  const diff = sum / count, agreement = agree / N;
+  return { status: !same && !(diff <= .001 && agreement >= .99) ? "REVIEW" : "PASS_WITH_LIMITATIONS",
+    top1_agreement: agreement, mean_absolute_difference: diff, probe_count: N, same_file: same };
+}
+
+// ---------- provenance ----------
+const ALG = { name: "ECDSA", namedCurve: "P-256" }, SIGN = { name: "ECDSA", hash: "SHA-256" };
+function db(mode, fn) {
+  return new Promise((ok, fail) => {
+    const open = indexedDB.open("assurance", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("keys");
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => { const q = fn(open.result.transaction("keys", mode).objectStore("keys")); q.onsuccess = () => ok(q.result); q.onerror = () => fail(q.error); };
+  });
+}
+async function keys() {
+  let k = await db("readonly", s => s.get("k"));
+  if (!k) { k = await crypto.subtle.generateKey(ALG, false, ["sign", "verify"]); await db("readwrite", s => s.put(k, "k")); }
+  return k;
+}
+async function runImage(image, buf) {
+  const { d } = await pixels(image, 224, 224), x = new Float32Array(3 * 224 * 224), mean = [.485, .456, .406], sd = [.229, .224, .225];
+  for (let i = 0; i < 224 * 224; i++) for (let c = 0; c < 3; c++) x[c * 224 * 224 + i] = (d[i * 4 + c] / 255 - mean[c]) / sd[c];
+  return [...await infer(await session(buf), x, [1, 3, 224, 224])];
+}
+const bytes = o => new TextEncoder().encode(JSON.stringify(o));
+async function record() {
+  const image = file("pi"), buf = await file("pm").arrayBuffer(), output = await runImage(image, buf);
+  const body = { input_sha256: await hex(await image.arrayBuffer()), model_sha256: await hex(buf), top1_index: top(output), output, created_utc: new Date().toISOString() };
+  const sig = await crypto.subtle.sign(SIGN, (await keys()).privateKey, bytes(body));
+  download("record.json", { body, signature: btoa(String.fromCharCode(...new Uint8Array(sig))) });
+  return { status: "RECORD_CREATED", top1_index: body.top1_index, note: "record.json was downloaded." };
+}
+async function provenance() {
+  const image = file("pi"), buf = await file("pm").arrayBuffer(), rec = JSON.parse(await file("pr").text());
+  const other = $("pk").files[0];
+  const key = other ? await crypto.subtle.importKey("jwk", JSON.parse(await other.text()), ALG, true, ["verify"]) : (await keys()).publicKey;
+  const checks = {
+    signature: await crypto.subtle.verify(SIGN, key, Uint8Array.from(atob(rec.signature), c => c.charCodeAt(0)), bytes(rec.body)),
+    input: await hex(await image.arrayBuffer()) === rec.body.input_sha256,
+    model: await hex(buf) === rec.body.model_sha256, output_reproduced: false };
+  if (checks.signature && checks.input && checks.model) {
+    const now = await runImage(image, buf);
+    checks.output_reproduced = now.length === rec.body.output.length && now.every((v, i) => Math.abs(v - rec.body.output[i]) < 1e-3);
+  }
+  return { status: Object.values(checks).every(Boolean) ? "VERIFIED" : "FAILED", checks };
+}
+
+// ---------- dashboard ----------
+function findings() {
+  const out = [], add = (severity, confidence, finding, evidence, action) => out.push({ severity, confidence, finding, evidence, action });
+  const { dataset: d, model: m, shift: s, provenance: p } = reports;
+  if (d?.unreadable.length) add("Medium", "High", "Unreadable images", d.unreadable.slice(0, 3).join(", "), "Replace or remove them.");
+  if (d?.invalid_labels.length) add("Medium", "High", "Invalid labels", d.invalid_labels.slice(0, 3).join(", "), "Correct before training.");
+  if (d?.exact_duplicate_groups.length) add("Low", "High", "Exact duplicates", `${d.exact_duplicate_groups.length} group(s)`, "Remove copies and check leakage.");
+  if (d?.similar_groups.length) add("Low", "Low", "Similar images", `${d.similar_groups.length} group(s)`, "Review by eye.");
+  if (m?.status === "REVIEW") add("High", "High", "Model differs from reference", m.reason || `Top-1 agreement ${(m.top1_agreement * 100).toFixed(1)}%`, "Do not deploy until explained.");
+  if (s?.status === "SHIFT_DETECTED") add("Medium", "Medium", "Distribution shift", s.changed_features.join(", "), "Check sources and re-measure accuracy.");
+  if (s?.unreadable.length) add("Medium", "High", "Unreadable images in shift check", s.unreadable.slice(0, 3).join(", "), "Replace or remove them.");
+  if (p?.status === "FAILED") add("High", "High", "Record not verified", Object.keys(p.checks).filter(k => !p.checks[k]).join(", "), "Reject the result and investigate.");
+  const order = ["High", "Medium", "Low"];
+  return out.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
+}
+function el(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+function dashboard() {
+  const box = $("dash"), list = findings();
+  const missing = ["dataset", "model", "shift", "provenance"].filter(k => !reports[k]);
+  box.replaceChildren(el("p", missing.length ? `Not checked in this session: ${missing.join(", ")}` : "All checks have been run."));
+  for (const f of list) {
+    const card = el("article", "");
+    card.append(el("strong", `${f.severity}: ${f.finding}`), el("div", `Confidence (rule-based): ${f.confidence}`), el("div", `Evidence: ${f.evidence}`), el("div", `Action: ${f.action}`));
+    box.append(card);
+  }
+  if (!list.length) box.append(el("p", "No findings from the checks run. This does not prove the system is safe."));
+  else { const b = el("button", "Download findings"); b.className = "go"; b.onclick = () => download("findings.json", list); box.append(b); }
+}
+
+// ---------- page ----------
+const tasks = { dataset, model, shift, record, provenance };
+const sections = [...document.querySelectorAll("section")];
+sections.forEach((s, i) => {
+  const b = el("button", s.dataset.t);
+  b.onclick = () => { document.querySelectorAll("section,nav button").forEach(e => e.classList.remove("on")); s.classList.add("on"); b.classList.add("on"); if (i === 4) dashboard(); };
+  document.querySelector("nav").append(b); if (!i) b.click();
+});
+document.querySelectorAll("[data-run]").forEach(btn => btn.onclick = async () => {
+  const name = btn.dataset.run, say = t => $("o-" + name).textContent = t;
+  btn.disabled = true; delete reports[name]; say("Checking...");
+  try { reports[name] = await tasks[name](say); say(JSON.stringify(reports[name], null, 2)); }
+  catch (e) { say("The check could not finish. " + e.message); }
+  btn.disabled = false;
+});
+$("pub").onclick = async () => download("public_key.json", await crypto.subtle.exportKey("jwk", (await keys()).publicKey));

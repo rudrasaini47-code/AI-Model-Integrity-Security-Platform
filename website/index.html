@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI model assurance</title>
+<style>
+:root{color-scheme:light dark;--a:#0b6e55;--l:#8886}
+body{max-width:900px;margin:auto;padding:24px;font:16px/1.5 system-ui,sans-serif}
+nav button{border:0;border-bottom:3px solid transparent;background:none;font:inherit;padding:8px;cursor:pointer;color:inherit}
+nav button.on{border-color:var(--a);font-weight:700}
+section{display:none}section.on{display:block}
+label{display:block;margin:14px 0;padding:12px;border:1px solid var(--l);border-radius:8px}
+label input{display:block;margin-top:6px}
+.go{background:var(--a);color:#fff;border:0;border-radius:6px;padding:10px 18px;font:inherit;cursor:pointer;margin:4px 8px 4px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--l);border-radius:8px;padding:12px;max-height:360px;overflow:auto}
+article{border:1px solid var(--l);border-left:5px solid var(--a);border-radius:6px;padding:10px 14px;margin:10px 0}
+</style></head><body>
+<h1>AI model assurance</h1>
+<p>Checks run in your browser. Your files are not uploaded. Results are signals to review, not proof of tampering.</p>
+<nav></nav>
+<section data-t="Training data">
+<label>Images and optional labels (.zip; YOLO .txt or COCO .json inside)<input type="file" id="dz" accept=".zip"></label>
+<label>Similar-image threshold (0–10)<input type="number" id="th" value="4" min="0" max="10"></label>
+<button class="go" data-run="dataset">Check dataset</button><pre id="o-dataset"></pre></section>
+<section data-t="Model integrity">
+<label>Trusted model (.onnx)<input type="file" id="mr" accept=".onnx"></label>
+<label>Model to check (.onnx)<input type="file" id="mc" accept=".onnx"></label>
+<label>Probe inputs (.npy, float32, N×C×H×W)<input type="file" id="mp" accept=".npy"></label>
+<button class="go" data-run="model">Compare models</button><pre id="o-model"></pre></section>
+<section data-t="Distribution shift">
+<label>Reference images (.zip)<input type="file" id="sr" accept=".zip"></label>
+<label>Incoming images (.zip)<input type="file" id="si" accept=".zip"></label>
+<button class="go" data-run="shift">Check for shift</button><pre id="o-shift"></pre></section>
+<section data-t="Inference provenance">
+<label>Input image<input type="file" id="pi" accept="image/*"></label>
+<label>Model (.onnx)<input type="file" id="pm" accept=".onnx"></label>
+<label>Record to verify (.json)<input type="file" id="pr" accept=".json"></label>
+<label>Public key (.json, only for records signed on another browser)<input type="file" id="pk" accept=".json"></label>
+<button class="go" data-run="record">Create signed record</button><button class="go" data-run="provenance">Verify record</button><button class="go" id="pub">Download public key</button>
+<pre id="o-record"></pre><pre id="o-provenance"></pre></section>
+<section data-t="Assurance dashboard"><div id="dash"></div></section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script src="app.js"></script></body></html>
