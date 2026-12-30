@@ -116,7 +116,7 @@ async function session(buf) {
   return ort.InferenceSession.create(new Uint8Array(buf));
 }
 const infer = async (s, data, dims) => (await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", data, dims) }))[s.outputNames[0]].data;
-const top = a => a.reduce((best, v, i) => v > a[best] ? i : best, 0);
+const argmax = a => a.reduce((best, v, i) => v > a[best] ? i : best, 0);
 function parseNpy(buf) {
   const v = new DataView(buf), long = v.getUint8(6) > 1, len = long ? v.getUint32(8, true) : v.getUint16(8, true), start = (long ? 12 : 10) + len;
   const head = new TextDecoder().decode(buf.slice(long ? 12 : 10, start));
@@ -134,7 +134,7 @@ async function model(say) {
     const p = await infer(ref, x, [1, ...dims]), q = await infer(cand, x, [1, ...dims]);
     if (p.length !== q.length) return { status: "REVIEW", reason: "Output shapes differ." };
     for (let k = 0; k < p.length; k++) sum += Math.abs(p[k] - q[k]);
-    count += p.length; agree += top(p) === top(q);
+    count += p.length; agree += argmax(p) === argmax(q);
     say(`Compared ${i + 1} of ${N} probes...`); await new Promise(r => setTimeout(r));
   }
   const diff = sum / count, agreement = agree / N;
@@ -165,7 +165,7 @@ async function runImage(image, buf) {
 const bytes = o => new TextEncoder().encode(JSON.stringify(o));
 async function record() {
   const image = file("pi"), buf = await file("pm").arrayBuffer(), output = await runImage(image, buf);
-  const body = { input_sha256: await hex(await image.arrayBuffer()), model_sha256: await hex(buf), top1_index: top(output), output, created_utc: new Date().toISOString() };
+  const body = { input_sha256: await hex(await image.arrayBuffer()), model_sha256: await hex(buf), top1_index: argmax(output), output, created_utc: new Date().toISOString() };
   const sig = await crypto.subtle.sign(SIGN, (await keys()).privateKey, bytes(body));
   download("record.json", { body, signature: btoa(String.fromCharCode(...new Uint8Array(sig))) });
   return { status: "RECORD_CREATED", top1_index: body.top1_index, note: "record.json was downloaded." };
