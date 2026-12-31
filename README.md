@@ -300,5 +300,3 @@ By combining training data validation, model integrity assessment, and distribut
 GitHub: [@rudrasaini47-code](https://github.com/rudrasaini47-code)
 
 ---
-
-*This project is developed for educational and research purposes. Assessment results should be treated as indicators for further investigation rather than definitive security guarantees.*
