@@ -15,6 +15,8 @@ The **AI Model Integrity & Security Platform** aims to address these challenges 
 1. Training Data Integrity
 2. Model Integrity
 3. Distribution Shift Detection
+4. Inference Provenance
+5. Assurance Dashboard
 
 The project combines Python-based assessment tools with a web-based interface to make AI security analysis more accessible.
 
@@ -61,6 +63,15 @@ Analyzes differences between reference and incoming image datasets to identify p
 
 **Objective:** Identify changes in incoming data that may affect the reliability of a deployed machine learning model.
 
+
+### 4. Inference Provenance
+Creates a signed record linking an input, model and output, and verifies it later.
+Web and Python records are not interchangeable.
+
+### 5. Assurance Dashboard
+Shows findings with severity, rule-based confidence, evidence and recommended actions.
+
+
 ---
 
 ## System Architecture
@@ -97,7 +108,6 @@ The platform consists of two main parts:
 | NumPy | Numerical operations |
 | PyTorch | Model integrity assessment |
 | TorchScript | Model loading and comparison in Python |
-| OpenCV / Image Processing | Image analysis |
 | SHA-256 | File integrity checking |
 | Perceptual Hashing | Similar-image detection |
 | HTML, CSS, JavaScript | Web interface |
@@ -142,14 +152,7 @@ AI-Model-Integrity-Security-Platform/
 ```bash
 git clone https://github.com/rudrasaini47-code/AI-Model-Integrity-Security-Platform.git
 ```
-
-### 2. Navigate to the Project
-
-```bash
-cd AI-Model-Integrity-Security-Platform
-```
-
-### 3. Create a Virtual Environment
+### 2. Create a Virtual Environment
 
 **Windows:**
 
@@ -168,20 +171,7 @@ source venv/bin/activate
 ### 4. Install Dependencies
 
 ```bash
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-For the Python-based model integrity module, install PyTorch if it is not already included:
-
-```bash
-pip install torch torchvision
-```
-
-### 5. Check Available Commands
-
-```bash
-python -m assurance.cli --help
+python -m pip install -r requirements.txt streamlit cryptography "torch<2.16" torchvision
 ```
 
 ---
