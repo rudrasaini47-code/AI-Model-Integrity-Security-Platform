@@ -185,33 +185,95 @@ async function provenance() {
   return { status: Object.values(checks).every(Boolean) ? "VERIFIED" : "FAILED", checks };
 }
 
+// ---------- readable results ----------
+const NICE = { brightness_mean: "Average brightness", brightness_std: "Brightness variation", rgb_mean: "Average colour level", rgb_std: "Colour variation",
+  vertical_edge_mean: "Detail from top to bottom", horizontal_edge_mean: "Detail from left to right",
+  signature: "Signature is valid", input: "Input image matches", model: "Model file matches", output_reproduced: "Output can be reproduced",
+  dataset: "Training data", shift: "Distribution shift", provenance: "Inference provenance" };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const percent = v => v === undefined ? "n/a" : `${(v * 100).toFixed(1)}%`;
+function summary(name, r) {
+  if (name === "dataset") {
+    const ok = r.status !== "REVIEW";
+    return { tone: ok ? "ok" : "warn", title: ok ? "No basic problems found" : "Please review this dataset",
+      text: ok ? "No unreadable, repeated or wrongly labelled files were found." : "Some files need a closer look. See the details below.",
+      tiles: [["Images checked", r.total_images], ["Unreadable", r.unreadable.length], ["Exact copy groups", r.exact_duplicate_groups.length], ["Similar image groups", r.similar_groups.length], ["Label problems", r.invalid_labels.length]],
+      lists: [["Unreadable files", r.unreadable], ["Exact copies", r.exact_duplicate_groups.map(g => g.join(", "))], ["Similar-looking images", r.similar_groups.map(g => g.join(", "))], ["Label problems", r.invalid_labels]] };
+  }
+  if (name === "model") {
+    const ok = r.status !== "REVIEW";
+    return { tone: ok ? "ok" : "bad", title: ok ? "Models behave alike" : "The model behaves differently",
+      text: r.reason || (ok ? "No material difference on these test inputs. This does not rule out hidden behaviour." : "Do not use this model until the difference is explained."),
+      tiles: [["Same top answer", percent(r.top1_agreement)], ["Average output difference", r.mean_absolute_difference?.toFixed(6) ?? "n/a"], ["Test inputs", r.probe_count ?? "n/a"]], lists: [] };
+  }
+  if (name === "shift") {
+    const ok = r.status !== "SHIFT_DETECTED";
+    return { tone: ok ? "ok" : "warn", title: ok ? "No major change in the images" : "The new images look different",
+      text: ok ? "The incoming images are statistically close to the reference set." : "Check where the images came from and whether the model is still accurate on them.",
+      tiles: [["Measures changed", `${r.changed_features.length} of 6`], ["Reference images", r.reference_images], ["Incoming images", r.incoming_images]],
+      lists: [["What changed", r.changed_features.map(f => NICE[f])], ["Unreadable files", r.unreadable]] };
+  }
+  if (name === "record") return { tone: "ok", title: "Signed record created", text: "record.json has been downloaded. Upload it above to verify it.", tiles: [["Predicted class number", r.top1_index]], lists: [] };
+  const ok = r.status === "VERIFIED";
+  return { tone: ok ? "ok" : "bad", title: ok ? "Record verified" : "Verification failed",
+    text: ok ? "The signature, image, model and output all match. This does not show the prediction is correct." : "Do not trust this result. Check the items marked with a cross. The output is only re-run if the other three pass.",
+    tiles: Object.entries(r.checks).map(([k, v]) => [NICE[k], v ? "✓" : "✗"]), lists: [] };
+}
+function tiles(items) {
+  const row = el("div", ""); row.className = "tiles";
+  for (const [label, value] of items) { const t = el("div", label); t.className = "tile"; t.append(el("b", value)); row.append(t); }
+  return row;
+}
+function banner(tone, title, text) {
+  const b = el("div", ""); b.className = `banner ${tone}`; b.append(el("h2", title), el("p", text)); return b;
+}
+function button(label, action) { const b = el("button", label); b.className = "go"; b.onclick = action; return b; }
+function render(name, r) {
+  const s = summary(name, r), box = $("o-" + name);
+  box.replaceChildren(banner(s.tone, s.title, s.text), tiles(s.tiles));
+  for (const [title, items] of s.lists) {
+    if (!items.length) continue;
+    const d = el("details", ""), ul = el("ul", "");
+    d.append(el("summary", `${title} (${items.length})`));
+    items.slice(0, 100).forEach(i => ul.append(el("li", i)));
+    if (items.length > 100) ul.append(el("li", "More are listed in the full report."));
+    d.append(ul); box.append(d);
+  }
+  box.append(button("Download full report", () => download(`${name}_report.json`, r)));
+}
+
 // ---------- dashboard ----------
 function findings() {
   const out = [], add = (severity, confidence, finding, evidence, action) => out.push({ severity, confidence, finding, evidence, action });
   const { dataset: d, model: m, shift: s, provenance: p } = reports;
   if (d?.unreadable.length) add("Medium", "High", "Unreadable images", d.unreadable.slice(0, 3).join(", "), "Replace or remove them.");
   if (d?.invalid_labels.length) add("Medium", "High", "Invalid labels", d.invalid_labels.slice(0, 3).join(", "), "Correct before training.");
-  if (d?.exact_duplicate_groups.length) add("Low", "High", "Exact duplicates", `${d.exact_duplicate_groups.length} group(s)`, "Remove copies and check leakage.");
-  if (d?.similar_groups.length) add("Low", "Low", "Similar images", `${d.similar_groups.length} group(s)`, "Review by eye.");
+  if (d?.exact_duplicate_groups.length) add("Low", "High", "Exact duplicates", plural(d.exact_duplicate_groups.length, "group"), "Remove copies and check leakage.");
+  if (d?.similar_groups.length) add("Low", "Low", "Similar images", plural(d.similar_groups.length, "group"), "Review by eye.");
   if (m?.status === "REVIEW") add("High", "High", "Model differs from reference", m.reason || `Top-1 agreement ${(m.top1_agreement * 100).toFixed(1)}%`, "Do not deploy until explained.");
-  if (s?.status === "SHIFT_DETECTED") add("Medium", "Medium", "Distribution shift", s.changed_features.join(", "), "Check sources and re-measure accuracy.");
+  if (s?.status === "SHIFT_DETECTED") add("Medium", "Medium", "Distribution shift", s.changed_features.map(f => NICE[f]).join(", "), "Check sources and re-measure accuracy.");
   if (s?.unreadable.length) add("Medium", "High", "Unreadable images in shift check", s.unreadable.slice(0, 3).join(", "), "Replace or remove them.");
-  if (p?.status === "FAILED") add("High", "High", "Record not verified", Object.keys(p.checks).filter(k => !p.checks[k]).join(", "), "Reject the result and investigate.");
+  if (p?.status === "FAILED") add("High", "High", "Record not verified", Object.keys(p.checks).filter(k => !p.checks[k]).map(k => "Failed: " + NICE[k]).join(", "), "Reject the result and investigate.");
   const order = ["High", "Medium", "Low"];
   return out.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
 }
 function el(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
 function dashboard() {
-  const box = $("dash"), list = findings();
-  const missing = ["dataset", "model", "shift", "provenance"].filter(k => !reports[k]);
-  box.replaceChildren(el("p", missing.length ? `Not checked in this session: ${missing.join(", ")}` : "All checks have been run."));
+  const box = $("dash"), list = findings(), count = s => list.filter(f => f.severity === s).length;
+  const names = { dataset: "Training data", model: "Model integrity", shift: "Distribution shift", provenance: "Inference provenance" };
+  const missing = Object.keys(names).filter(k => !reports[k]).map(k => names[k]);
+  const head = count("High") ? banner("bad", "Action needed", "Resolve the high severity findings first.")
+    : list.length ? banner("warn", "Review recommended", plural(list.length, "finding") + " to look at.")
+    : banner("ok", "No findings so far", "This does not prove the system is safe.");
+  box.replaceChildren(head, tiles(["High", "Medium", "Low"].map(s => [`${s} severity`, count(s)])));
+  if (missing.length) box.append(el("p", `Not checked yet: ${missing.join(", ")}.`));
   for (const f of list) {
-    const card = el("article", "");
-    card.append(el("strong", `${f.severity}: ${f.finding}`), el("div", `Confidence (rule-based): ${f.confidence}`), el("div", `Evidence: ${f.evidence}`), el("div", `Action: ${f.action}`));
+    const card = el("article", ""), tag = el("span", `${f.severity} severity`);
+    card.className = { High: "bad", Medium: "warn", Low: "low" }[f.severity]; tag.className = "tag";
+    card.append(tag, el("h3", f.finding), el("p", `What we found: ${f.evidence}`), el("p", `What to do: ${f.action}`), el("p", `Confidence: ${f.confidence}`));
     box.append(card);
   }
-  if (!list.length) box.append(el("p", "No findings from the checks run. This does not prove the system is safe."));
-  else { const b = el("button", "Download findings"); b.className = "go"; b.onclick = () => download("findings.json", list); box.append(b); }
+  if (list.length) box.append(button("Download findings", () => download("findings.json", list)));
 }
 
 // ---------- page ----------
@@ -225,7 +287,7 @@ sections.forEach((s, i) => {
 document.querySelectorAll("[data-run]").forEach(btn => btn.onclick = async () => {
   const name = btn.dataset.run, say = t => $("o-" + name).textContent = t;
   btn.disabled = true; delete reports[name]; say("Checking...");
-  try { reports[name] = await tasks[name](say); say(JSON.stringify(reports[name], null, 2)); }
+  try { reports[name] = await tasks[name](say); render(name, reports[name]); }
   catch (e) { say("The check could not finish. " + e.message); }
   btn.disabled = false;
 });

@@ -11,6 +11,15 @@ label input{display:block;margin-top:6px}
 .go{background:var(--a);color:#fff;border:0;border-radius:6px;padding:10px 18px;font:inherit;cursor:pointer;margin:4px 8px 4px 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--l);border-radius:8px;padding:12px;max-height:360px;overflow:auto}
 article{border:1px solid var(--l);border-left:5px solid var(--a);border-radius:6px;padding:10px 14px;margin:10px 0}
+.out:not(:empty){margin-top:16px}
+.banner{border:1px solid var(--c);border-left:8px solid var(--c);border-radius:8px;padding:14px 18px}
+.banner h2{margin:0;font-size:1.3rem;color:var(--c)}.banner p{margin:4px 0 0}
+.ok{--c:#1f9d6b}.warn{--c:#c98200}.bad{--c:#d64550}.low{--c:#4a7fd4}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0}
+.tile{border:1px solid var(--l);border-radius:8px;padding:12px}.tile b{display:block;font-size:1.8rem}
+details{border:1px solid var(--l);border-radius:8px;padding:10px 14px;margin:8px 0}summary{cursor:pointer;font-weight:600}
+li{overflow-wrap:anywhere}
+article{border-left:6px solid var(--c)}article h3{margin:0 0 6px}article p{margin:4px 0}.tag{color:var(--c);font-weight:700}
 </style></head><body>
 <h1>AI model assurance</h1>
 <p>Checks run in your browser. Your files are not uploaded. Results are signals to review, not proof of tampering.</p>
@@ -18,23 +27,23 @@ article{border:1px solid var(--l);border-left:5px solid var(--a);border-radius:6
 <section data-t="Training data">
 <label>Images and optional labels (.zip; YOLO .txt or COCO .json inside)<input type="file" id="dz" accept=".zip"></label>
 <label>Similar-image threshold (0–10)<input type="number" id="th" value="4" min="0" max="10"></label>
-<button class="go" data-run="dataset">Check dataset</button><pre id="o-dataset"></pre></section>
+<button class="go" data-run="dataset">Check dataset</button><div id="o-dataset" class="out" aria-live="polite"></div></section>
 <section data-t="Model integrity">
 <label>Trusted model (.onnx)<input type="file" id="mr" accept=".onnx"></label>
 <label>Model to check (.onnx)<input type="file" id="mc" accept=".onnx"></label>
 <label>Probe inputs (.npy, float32, N×C×H×W)<input type="file" id="mp" accept=".npy"></label>
-<button class="go" data-run="model">Compare models</button><pre id="o-model"></pre></section>
+<button class="go" data-run="model">Compare models</button><div id="o-model" class="out" aria-live="polite"></div></section>
 <section data-t="Distribution shift">
 <label>Reference images (.zip)<input type="file" id="sr" accept=".zip"></label>
 <label>Incoming images (.zip)<input type="file" id="si" accept=".zip"></label>
-<button class="go" data-run="shift">Check for shift</button><pre id="o-shift"></pre></section>
+<button class="go" data-run="shift">Check for shift</button><div id="o-shift" class="out" aria-live="polite"></div></section>
 <section data-t="Inference provenance">
 <label>Input image<input type="file" id="pi" accept="image/*"></label>
 <label>Model (.onnx)<input type="file" id="pm" accept=".onnx"></label>
 <label>Record to verify (.json)<input type="file" id="pr" accept=".json"></label>
 <label>Public key (.json, only for records signed on another browser)<input type="file" id="pk" accept=".json"></label>
 <button class="go" data-run="record">Create signed record</button><button class="go" data-run="provenance">Verify record</button><button class="go" id="pub">Download public key</button>
-<pre id="o-record"></pre><pre id="o-provenance"></pre></section>
+<div id="o-record" class="out" aria-live="polite"></div><div id="o-provenance" class="out" aria-live="polite"></div></section>
 <section data-t="Assurance dashboard"><div id="dash"></div></section>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
